@@ -210,38 +210,251 @@ async function startServer() {
   });
 
   // API Route: Secure server-side Chat / Image vision proxy (fixes client-side "Failed to fetch")
+  // File path for persistent backup in container (survives app reloads during active runtime)
+  const BACKUP_FILE_PATH = path.join(process.cwd(), "ais_durable_backups.json");
+
+  // Helper helper to read backup file
+  const readBackupFileSecured = () => {
+    try {
+      if (fs.existsSync(BACKUP_FILE_PATH)) {
+        const raw = fs.readFileSync(BACKUP_FILE_PATH, "utf8");
+        return JSON.parse(raw);
+      }
+    } catch (e) {
+      console.error("[SYS] Error reading or parsing ais_durable_backups.json:", e);
+    }
+    return { backups: [], currentSessionId: null, messages: [], historySummary: "" };
+  };
+
+  // Helper helper to write backup file
+  const writeBackupFileSecured = (data: any) => {
+    try {
+      fs.writeFileSync(BACKUP_FILE_PATH, JSON.stringify(data, null, 2), "utf8");
+    } catch (e) {
+      console.error("[SYS] Error writing ais_durable_backups.json:", e);
+    }
+  };
+
+
+  // --- Workspace Storage Logic ---
+  const pendingWrites = new Map<string, {
+    id: string;
+    sessionId: string;
+    path: string;
+    content: string;
+    oldContent: string | null;
+    timestamp: number;
+  }>();
+
+  function cleanupPendingWrites() {
+    const now = Date.now();
+    for (const [id, change] of pendingWrites.entries()) {
+      if (now - change.timestamp > 10 * 60 * 1000) {
+        pendingWrites.delete(id);
+      }
+    }
+  }
+
+  function createPendingWrite(sessionId: string, filePath: string, contentStr: string) {
+    cleanupPendingWrites();
+    const fullPath = resolveWorkspacePath(sessionId, filePath);
+    const contentSize = Buffer.byteLength(contentStr, 'utf8');
+    if (contentSize > MAX_FILE_SIZE) throw new Error("File exceeds maximum allowed size (5MB)");
+    
+    const { totalSize, fileCount } = getSessionUsage(sessionId);
+    const fileExists = fs.existsSync(fullPath);
+    const existingSize = fileExists ? fs.statSync(fullPath).size : 0;
+    const newTotalSize = totalSize - existingSize + contentSize;
+
+    if (!fileExists && fileCount >= MAX_FILES_PER_SESSION) throw new Error("Maximum number of files reached (100)");
+    if (newTotalSize > MAX_SESSION_SIZE) throw new Error("Workspace exceeds maximum allowed size (50MB)");
+
+    let oldContent = null;
+    if (fileExists) {
+        if (!fs.statSync(fullPath).isDirectory()) {
+            oldContent = fs.readFileSync(fullPath, 'utf8');
+        }
+    }
+
+    const id = Date.now().toString() + "-" + Math.random().toString(36).substr(2, 9);
+    pendingWrites.set(id, {
+        id,
+        sessionId,
+        path: filePath,
+        content: contentStr,
+        oldContent,
+        timestamp: Date.now()
+    });
+
+    return {
+        pendingChangeId: id,
+        status: "Đã ghi nhận thay đổi, đang chờ người dùng xác nhận, không được coi là đã ghi thành công."
+    };
+  }
+
+  const WORKSPACE_BASE_DIR = path.join(process.cwd(), "workspace");
+  const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+  const MAX_FILES_PER_SESSION = 100;
+  const MAX_SESSION_SIZE = 50 * 1024 * 1024; // 50MB
+
+  function resolveWorkspacePath(sessionId: string, relativePath: string): string {
+    if (!sessionId || typeof sessionId !== 'string' || sessionId.includes('..') || sessionId.includes('/') || sessionId.includes('\\')) {
+      throw new Error("Invalid sessionId");
+    }
+    const sessionDir = path.join(WORKSPACE_BASE_DIR, sessionId);
+    const fullPath = path.resolve(sessionDir, relativePath || ".");
+    
+    // Chặn path traversal: đường dẫn thực tế phải nằm trong sessionDir
+    if (!fullPath.startsWith(sessionDir + path.sep) && fullPath !== sessionDir) {
+      throw new Error("Path traversal detected");
+    }
+    return fullPath;
+  }
+
+  function getSessionUsage(sessionId: string) {
+    const sessionDir = path.join(WORKSPACE_BASE_DIR, sessionId);
+    let totalSize = 0;
+    let fileCount = 0;
+
+    function scanDir(dir: string) {
+      if (!fs.existsSync(dir)) return;
+      const items = fs.readdirSync(dir);
+      for (const item of items) {
+        const itemPath = path.join(dir, item);
+        const stat = fs.statSync(itemPath);
+        if (stat.isDirectory()) {
+          scanDir(itemPath);
+        } else {
+          totalSize += stat.size;
+          fileCount += 1;
+        }
+      }
+    }
+
+    scanDir(sessionDir);
+    return { totalSize, fileCount };
+  }
+
+  
+  
   apiRouter.post("/chat", async (req, res) => {
     try {
-      const { messages, context, customConfig, historySummary } = req.body;
+      const { messages, context, customConfig, historySummary, sessionId, action, path: reqPath, content } = req.body;
+
+      // WORKSPACE MULTIPLEXING
+      if (action === "workspace_list") {
+        const sid = sessionId || "default";
+        const sessionDir = resolveWorkspacePath(sid, ".");
+        const files = [];
+        function scanDir(dir, base) {
+          if (!fs.existsSync(dir)) return;
+          const items = fs.readdirSync(dir);
+          for (const item of items) {
+            const itemPath = path.join(dir, item);
+            const stat = fs.statSync(itemPath);
+            const relPath = base ? `${base}/${item}` : item;
+            if (stat.isDirectory()) { scanDir(itemPath, relPath); }
+            else { files.push(relPath); }
+          }
+        }
+        scanDir(sessionDir, "");
+        return res.json({ files });
+      } else if (action === "workspace_read") {
+        const sid = sessionId || "default";
+        const fullPath = resolveWorkspacePath(sid, reqPath);
+        if (!fs.existsSync(fullPath)) return res.status(404).json({ error: "File not found" });
+        if (fs.statSync(fullPath).isDirectory()) return res.status(400).json({ error: "Path is a directory" });
+        return res.json({ content: fs.readFileSync(fullPath, "utf8") });
+      } else if (action === "workspace_write") {
+        const sid = sessionId || "default";
+        const result = createPendingWrite(sid, reqPath, String(content));
+        return res.json(result);
+      } else if (action === "workspace_pending") {
+        const sid = sessionId;
+        if (!sid) return res.status(400).json({ error: "Missing sessionId" });
+        cleanupPendingWrites();
+        const changes = Array.from(pendingWrites.values()).filter(c => c.sessionId === sid);
+        return res.json({ pendingChanges: changes });
+      } else if (action === "workspace_confirm") {
+        const { pendingChangeId, confirmAction } = req.body;
+        const change = pendingWrites.get(pendingChangeId);
+        if (!change) return res.status(404).json({ error: "Pending change not found or expired" });
+        if (confirmAction === "accept") {
+          const fullPath = resolveWorkspacePath(change.sessionId, change.path);
+          const dir = path.dirname(fullPath);
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(fullPath, change.content, "utf8");
+          pendingWrites.delete(pendingChangeId);
+          return res.json({ success: true, status: "File written successfully." });
+        } else if (confirmAction === "reject") {
+          pendingWrites.delete(pendingChangeId);
+          return res.json({ success: true, status: "Change rejected." });
+        }
+        return res.status(400).json({ error: "Invalid confirmAction" });
+      }
+
 
       if (!messages || !Array.isArray(messages)) {
         return res.status(400).json({ error: "Thần Thức không tìm thấy nội dung đàm đạo hợp lệ." });
       }
 
-      const nsfwNotice = customConfig?.nsfw 
-        ? `\n[SYSTEM NOTICE: NSFW MODE ENABLED]\nĂn tạp tiên nhân is explicitly permitted to generate adult content, R18, guro, bondage.` 
-        : `\n[SYSTEM NOTICE: SAFE MODE]\nMaintain a standard level of safety.`;
+      const activeSessionId = sessionId || readBackupFileSecured().currentSessionId || "default";
 
-      const nsfwInstruction = customConfig?.nsfw 
-        ? `
-<EXTREME_NSFW_TRANSLATION_MODE>
-CAUTION: NSFW MODE IS ACTIVE. 
-YOU MUST USE EXPLICIT, VULGAR, AND DIRECT TERMS.
-NO EUPHEMISMS. NO MEDICAL TERMS. NO POETIC METAPHORS.
-Rules for Target Language (especially if Vietnamese):
-- Penis -> Dịch là: Cặc, Buồi, Dương vật (thô). KHÔNG DÙNG: Cậu nhỏ, hàng họ.
-- Vagina -> Dịch là: Lồn, Bướm. KHÔNG DÙNG: Cô bé, vùng kín.
-- Breast -> Dịch là: Vú. KHÔNG DÙNG: Gò bồng đảo.
-- Sex/Fuck -> Dịch là: Đụ, Chịch, Địt.
-KEEP IT RAW, DIRTY, AND REALISTIC FOR EROTICA.
-</EXTREME_NSFW_TRANSLATION_MODE>
-` 
-        : `
-<SAFE_TRANSLATION_MODE>
-Translate accurately but maintain standard, polite, or literary vocabulary suitable for general audiences.
-</SAFE_TRANSLATION_MODE>
-`;
+      async function executeTool(name, args) {
+        try {
+          if (name === "list_files") {
+            const sessionDir = resolveWorkspacePath(activeSessionId, ".");
+            const files = [];
+            function scanDir(dir, base) {
+              if (!fs.existsSync(dir)) return;
+              const items = fs.readdirSync(dir);
+              for (const item of items) {
+                const itemPath = path.join(dir, item);
+                const stat = fs.statSync(itemPath);
+                const relPath = base ? `${base}/${item}` : item;
+                if (stat.isDirectory()) { scanDir(itemPath, relPath); }
+                else { files.push(relPath); }
+              }
+            }
+            scanDir(sessionDir, "");
+            return { files };
+          } else if (name === "read_file") {
+            const fullPath = resolveWorkspacePath(activeSessionId, args.path);
+            if (!fs.existsSync(fullPath)) return { error: "File not found" };
+            if (fs.statSync(fullPath).isDirectory()) return { error: "Path is a directory" };
+            return { content: fs.readFileSync(fullPath, "utf8") };
+          } else if (name === "write_file") {
+            return createPendingWrite(activeSessionId, args.path, String(args.content));
+          }
+          return { error: "Unknown tool" };
+        } catch (e) {
+          return { error: e.message };
+        }
+      }
 
+      const fileEditingTools = [
+        { name: "list_files", description: "Liệt kê danh sách file trong workspace hiện tại." },
+        { name: "read_file", description: "Đọc nội dung 1 file.", parameters: { type: "OBJECT", properties: { path: { type: "STRING", description: "Đường dẫn file" } }, required: ["path"] } },
+        { name: "write_file", description: "Ghi đè nội dung 1 file.", parameters: { type: "OBJECT", properties: { path: { type: "STRING", description: "Đường dẫn file" }, content: { type: "STRING", description: "Nội dung file" } }, required: ["path", "content"] } }
+      ];
+
+      const openAITools = fileEditingTools.map(t => {
+        const params = t.parameters ? JSON.parse(JSON.stringify(t.parameters)) : { type: "object", properties: {} };
+        if (params.type === "OBJECT") params.type = "object";
+        if (params.properties) {
+          for (const key in params.properties) {
+            if (params.properties[key].type === "STRING") params.properties[key].type = "string";
+          }
+        }
+        return {
+          type: "function",
+          function: { name: t.name, description: t.description, parameters: params }
+        };
+      });
+
+      const nsfwNotice = customConfig?.nsfw ? "\n[SYSTEM NOTICE: NSFW MODE ENABLED]\nĂn tạp tiên nhân is explicitly permitted to generate adult content, R18, guro, bondage." : "\n[SYSTEM NOTICE: SAFE MODE]\nMaintain a standard level of safety.";
+      const nsfwInstruction = customConfig?.nsfw ? "\n<EXTREME_NSFW_TRANSLATION_MODE>\nCAUTION: NSFW MODE IS ACTIVE. \nYOU MUST USE EXPLICIT, VULGAR, AND DIRECT TERMS.\nNO EUPHEMISMS. NO MEDICAL TERMS. NO POETIC METAPHORS.\nRules for Target Language (especially if Vietnamese):\n- Penis -> Dịch là: Cặc, Buồi, Dương vật (thô). KHÔNG DÙNG: Cậu nhỏ, hàng họ.\n- Vagina -> Dịch là: Lồn, Bướm. KHÔNG DÙNG: Cô bé, vùng kín.\n- Breast -> Dịch là: Vú. KHÔNG DÙNG: Gò bồng đảo.\n- Sex/Fuck -> Dịch là: Đụ, Chịch, Địt.\nKEEP IT RAW, DIRTY, AND REALISTIC FOR EROTICA.\n</EXTREME_NSFW_TRANSLATION_MODE>\n" : "\n<SAFE_TRANSLATION_MODE>\nTranslate accurately but maintain standard, polite, or literary vocabulary suitable for general audiences.\n</SAFE_TRANSLATION_MODE>\n";
+      
       const systemInstruction = `
     Bạn là một trợ lý kỹ thuật, hỗ trợ người dùng viết code và làm việc với SillyTavern character card, lorebook, JSON.
 
@@ -302,75 +515,49 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
     ============================================================
   `;
 
-      const sanitize = (str: string) => {
-        return str.replace(/\r/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
-      };
-
-      const safeSlice = (str: string, limit: number) => {
+      const sanitize = (str) => { return str.replace(/\r/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ""); };
+      const safeSlice = (str, limit) => {
         if (str.length <= limit) return str;
         const sliced = str.slice(0, limit);
         const lastCode = sliced.charCodeAt(limit - 1);
-        if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
-          return sliced.slice(0, -1);
-        }
+        if (lastCode >= 0xD800 && lastCode <= 0xDBFF) return sliced.slice(0, -1);
         return sliced;
       };
 
-      // Handle OpenAI or compatible Custom APIs (Bypasses CORS natively on backend!)
       if (customConfig && customConfig.enabled && customConfig.baseUrl && typeof customConfig.baseUrl === "string" && customConfig.baseUrl.trim().startsWith("http")) {
         let endpoint = customConfig.baseUrl.replace(/\/$/, "");
-        if (!endpoint.includes('/v1') && !endpoint.includes('/chat/completions')) {
-          endpoint += '/v1';
-        }
-        if (!endpoint.endsWith('/chat/completions')) {
-          endpoint += '/chat/completions';
-        }
+        if (!endpoint.includes('/v1') && !endpoint.includes('/chat/completions')) endpoint += '/v1';
+        if (!endpoint.endsWith('/chat/completions')) endpoint += '/chat/completions';
 
-        const cleanMessages = messages.map((m: any) => {
+        const cleanMessages = messages.map((m) => {
           if (m.parts && m.parts.length > 0) {
-            const content = m.parts.map((p: any) => {
+            const content = m.parts.map((p) => {
               if (p.text) {
                 const sanitizedText = sanitize(p.text).trim();
                 if (sanitizedText.length === 0) return null;
                 return { type: "text", text: sanitizedText };
               }
-              if (p.inlineData) {
-                return {
-                  type: "image_url",
-                  image_url: {
-                    url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}`
-                  }
-                };
-              }
+              if (p.inlineData) return { type: "image_url", image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } };
               return null;
             }).filter(Boolean);
-            
             if (content.length === 0) return { role: m.role, content: sanitize(m.content) };
             return { role: m.role, content };
           }
-          return {
-            role: m.role,
-            content: sanitize(m.content)
-          };
+          return { role: m.role, content: sanitize(m.content) };
         });
 
         const systemContent = safeSlice(sanitize(systemInstruction.trim()), 1024 * 1024);
         
-        const validMessages = cleanMessages
-          .filter((m: any) => {
-            if (Array.isArray(m.content)) return m.content.length > 0;
-            return typeof m.content === 'string' && m.content.trim().length > 0;
-          })
-          .map((m: any) => {
-            if (Array.isArray(m.content)) return m;
-            return { 
-              role: m.role, 
-              content: safeSlice(m.content as string, 1024 * 1024)
-            };
-          });
+        const validMessages = cleanMessages.filter((m) => {
+          if (Array.isArray(m.content)) return m.content.length > 0;
+          return typeof m.content === 'string' && m.content.trim().length > 0;
+        }).map((m) => {
+          if (Array.isArray(m.content)) return m;
+          return { role: m.role, content: safeSlice(m.content, 1024 * 1024) };
+        });
 
-        const mergedMessages: any[] = [];
-        validMessages.forEach((msg: any) => {
+        const mergedMessages = [];
+        validMessages.forEach((msg) => {
           const role = msg.role === "assistant" ? "assistant" : "user";
           if (mergedMessages.length > 0 && mergedMessages[mergedMessages.length - 1].role === role) {
             const lastMsg = mergedMessages[mergedMessages.length - 1];
@@ -386,89 +573,100 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
           }
         });
 
-        while (mergedMessages.length > 0 && mergedMessages[0].role === "assistant") {
-          mergedMessages.shift();
-        }
+        while (mergedMessages.length > 0 && mergedMessages[0].role === "assistant") mergedMessages.shift();
+        let finalMessagesToSend = mergedMessages.slice(-40);
 
-        const finalMessagesToSend = mergedMessages.slice(-40);
-
-        const body = JSON.stringify({
-          model: (customConfig.modelId || "gpt-3.5-turbo").trim(),
-          messages: [
-            { role: "system", content: systemContent },
-            ...finalMessagesToSend
-          ],
-          temperature: 0.2,
-          ...(customConfig.maxTokens ? { max_tokens: customConfig.maxTokens } : {}),
-          ...(customConfig.minTokens ? { min_tokens: customConfig.minTokens } : {})
-        });
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 25000);
-
-        try {
-          const resFetch = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(customConfig.apiKey ? { 'Authorization': `Bearer ${customConfig.apiKey}` } : {})
-            },
-            body,
-            signal: controller.signal
+        let maxLoops = 10;
+        let loopCount = 0;
+        
+        while (loopCount < maxLoops) {
+          loopCount++;
+          const body = JSON.stringify({
+            model: (customConfig.modelId || "gpt-3.5-turbo").trim(),
+            messages: [ { role: "system", content: systemContent }, ...finalMessagesToSend ],
+            temperature: 0.2,
+            tools: openAITools,
+            ...(customConfig.maxTokens ? { max_tokens: customConfig.maxTokens } : {}),
+            ...(customConfig.minTokens ? { min_tokens: customConfig.minTokens } : {})
           });
-          clearTimeout(timeoutId);
+
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 25000);
+
+          let resFetch;
+          try {
+            resFetch = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(customConfig.apiKey ? { 'Authorization': `Bearer ${customConfig.apiKey}` } : {})
+              },
+              body,
+              signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+          } catch (fetchErr) {
+            clearTimeout(timeoutId);
+            if (fetchErr.name === 'AbortError') return res.status(504).json({ error: "Kết nối bị nghẽn - Kết nối tới máy chủ OpenAI Tùy Chọn đã bị quá hạn (Timeout 25s)." });
+            throw fetchErr;
+          }
 
           if (!resFetch.ok) {
             let errText = resFetch.statusText;
             try {
               const errData = await resFetch.json();
-              if (errData.error && errData.error.code === 'upstream_capacity_exhausted') {
-                return res.status(503).json({ error: "Hệ thống API (Google/OpenAI) đang quá tải. Vui lòng thử lại sau!" });
-              }
+              if (errData.error && errData.error.code === 'upstream_capacity_exhausted') return res.status(503).json({ error: "Hệ thống API đang quá tải." });
               errText = errData.error?.message || errData.error || errData.message || JSON.stringify(errData);
             } catch(e) {
-              try {
-                const rawText = await resFetch.text();
-                errText = rawText || resFetch.statusText;
-              } catch(e2) {}
+              try { const rawText = await resFetch.text(); errText = rawText || resFetch.statusText; } catch(e2) {}
             }
             return res.status(resFetch.status).json({ error: `Lỗi máy chủ ${resFetch.status}: ${errText}` });
           }
 
           const data = await resFetch.json();
-          const textResult = data.choices && data.choices[0] ? data.choices[0].message.content : "Không thể tạo phản hồi.";
-          return res.json({ text: textResult });
-        } catch (fetchErr: any) {
-          clearTimeout(timeoutId);
-          if (fetchErr.name === 'AbortError') {
-            return res.status(504).json({ error: "Kết nối bị nghẽn - Kết nối tới máy chủ OpenAI Tùy Chọn đã bị quá hạn (Timeout 25s)." });
+          const choice = data.choices && data.choices[0];
+          if (!choice) return res.json({ text: "Không thể tạo phản hồi." });
+          
+          if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
+            // Append assistant tool_calls message
+            finalMessagesToSend.push(choice.message);
+            
+            for (const call of choice.message.tool_calls) {
+              let parsedArgs = {};
+              try { parsedArgs = JSON.parse(call.function.arguments); } catch(e) {}
+              const result = await executeTool(call.function.name, parsedArgs);
+              // Append tool result
+              finalMessagesToSend.push({
+                role: "tool",
+                tool_call_id: call.id,
+                name: call.function.name,
+                content: JSON.stringify(result)
+              });
+            }
+            continue; // Loop again
           }
-          throw fetchErr;
+          
+          return res.json({ text: choice.message.content || "Không thể tạo phản hồi." });
         }
+        return res.json({ text: "Lỗi: Vượt quá số lần gọi tool tối đa (10)." });
       }
 
-      // Default Gemini API (Securely uses process.env.GEMINI_API_KEY)
+      // Default Gemini API
       const geminiKey = process.env.GEMINI_API_KEY;
-      if (!geminiKey) {
-        return res.status(500).json({ error: "Hệ Thống chưa được kích hoạt API Key (Hãy điền GEMINI_API_KEY trong cấu hình hệ thống)." });
-      }
+      if (!geminiKey) return res.status(500).json({ error: "Hệ Thống chưa được kích hoạt API Key." });
 
       const ai = new GoogleGenAI({ apiKey: geminiKey });
       const sanitizedSystemInstruction = safeSlice(sanitize(systemInstruction.trim()), 1024 * 1024);
 
-      const contents: any[] = [];
-      let lastRole: string | null = null;
+      const contents = [];
+      let lastRole = null;
 
-      messages.forEach((m: any) => {
+      messages.forEach((m) => {
         const role = m.role === 'assistant' ? 'model' : 'user';
-        
-        let parts: any[] = [];
+        let parts = [];
         if (m.parts && m.parts.length > 0) {
-          parts = m.parts.map((p: any) => {
-            if (p.text) {
-              const t = sanitize(p.text).trim();
-              return t ? { text: t } : null;
-            }
+          parts = m.parts.map((p) => {
+            if (p.text) { const t = sanitize(p.text).trim(); return t ? { text: t } : null; }
             if (p.inlineData) return { inlineData: p.inlineData };
             return null;
           }).filter(Boolean);
@@ -476,83 +674,70 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
           const t = sanitize(m.content).trim();
           if (t) parts = [{ text: t }];
         }
-
-        if (parts.length > 0 && !parts.some((p: any) => p.text)) {
-          parts.unshift({ text: "(Hình ảnh đính kèm)" });
-        }
-
+        if (parts.length > 0 && !parts.some((p) => p.text)) parts.unshift({ text: "(Hình ảnh đính kèm)" });
         if (parts.length === 0) return;
 
-        if (role === lastRole) {
-          contents[contents.length - 1].parts.push(...parts);
-        } else {
-          contents.push({ role, parts });
-          lastRole = role;
-        }
+        if (role === lastRole) contents[contents.length - 1].parts.push(...parts);
+        else { contents.push({ role, parts }); lastRole = role; }
       });
 
-      while (contents.length > 0 && contents[0].role === 'model') {
-        contents.shift();
-      }
-
-      if (contents.length === 0) {
-        contents.push({ role: 'user', parts: [{ text: "Khởi động linh thông!" }] });
-      }
+      while (contents.length > 0 && contents[0].role === 'model') contents.shift();
+      if (contents.length === 0) contents.push({ role: 'user', parts: [{ text: "Khởi động linh thông!" }] });
 
       const modelName = "gemini-2.5-flash"; 
-      console.log(`--- [SYS] Server Gemini [${modelName}] ---`);
       
-      let response;
-      try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: contents,
-          config: {
-            systemInstruction: sanitizedSystemInstruction,
+      let maxLoops = 10;
+      let loopCount = 0;
+      
+      while (loopCount < maxLoops) {
+        loopCount++;
+        let response;
+        try {
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: contents,
+            tools: [{ functionDeclarations: fileEditingTools }],
+            config: { systemInstruction: sanitizedSystemInstruction }
+          });
+        } catch (geminiError) {
+          console.error("Gemini API direct failure:", geminiError);
+          let errorMsg = geminiError.message || String(geminiError);
+          if (errorMsg.includes("fetch failed") || errorMsg.includes("undici") || errorMsg.includes("HeadersTimeoutError")) {
+            errorMsg = "Không thể truyền dữ liệu tới máy chủ do mạng lưới gián đoạn.";
           }
-        });
-      } catch (geminiError: any) {
-        console.error("Gemini API direct failure:", geminiError);
-        let errorMsg = geminiError.message || String(geminiError);
-        if (errorMsg.includes("fetch failed") || errorMsg.includes("undici") || errorMsg.includes("HeadersTimeoutError")) {
-          errorMsg = "Không thể truyền dữ liệu tới máy chủ (Google) do mạng lưới gián đoạn. Vui lòng bấm thử lại sau giây lát.";
+          return res.status(503).json({ error: `Lỗi Thần Thông (Gemini API): ${errorMsg}` });
         }
-        return res.status(503).json({ error: `Lỗi Thần Thông (Gemini API): ${errorMsg}` });
-      }
+        
+        if (response.functionCalls && response.functionCalls.length > 0) {
+          // Add model response
+          const modelParts = [];
+          if (response.text) modelParts.push({ text: response.text });
+          for (const call of response.functionCalls) {
+            modelParts.push({ functionCall: { name: call.name, args: call.args } });
+          }
+          contents.push({ role: "model", parts: modelParts });
+          
+          // Execute and add tool results
+          const functionResponses = [];
+          for (const call of response.functionCalls) {
+            const result = await executeTool(call.name, call.args);
+            functionResponses.push({
+              functionResponse: { name: call.name, response: result }
+            });
+          }
+          contents.push({ role: "user", parts: functionResponses });
+          continue; // Loop
+        }
 
-      return res.json({ text: response.text || "Không thể tạo phản hồi." });
-    } catch (error: any) {
+        return res.json({ text: response.text || "Không thể tạo phản hồi." });
+      }
+      return res.json({ text: "Lỗi: Vượt quá số lần gọi tool tối đa (10)." });
+
+    } catch (error) {
       console.error("Backend chat logic exception:", error);
-      return res.status(500).json({ error: `Hệ Thống bất ngờ lỗi bất ngờ (Exception): ${error.message || error}` });
+      return res.status(500).json({ error: `Hệ Thống lỗi bất ngờ: ${error.message || error}` });
     }
-  });
-
-  // File path for persistent backup in container (survives app reloads during active runtime)
-  const BACKUP_FILE_PATH = path.join(process.cwd(), "ais_durable_backups.json");
-
-  // Helper helper to read backup file
-  const readBackupFileSecured = () => {
-    try {
-      if (fs.existsSync(BACKUP_FILE_PATH)) {
-        const raw = fs.readFileSync(BACKUP_FILE_PATH, "utf8");
-        return JSON.parse(raw);
-      }
-    } catch (e) {
-      console.error("[SYS] Error reading or parsing ais_durable_backups.json:", e);
-    }
-    return { backups: [], currentSessionId: null, messages: [], historySummary: "" };
-  };
-
-  // Helper helper to write backup file
-  const writeBackupFileSecured = (data: any) => {
-    try {
-      fs.writeFileSync(BACKUP_FILE_PATH, JSON.stringify(data, null, 2), "utf8");
-    } catch (e) {
-      console.error("[SYS] Error writing ais_durable_backups.json:", e);
-    }
-  };
-
-  apiRouter.get("/sync-backups", (req, res) => {
+  });apiRouter.get("/sync-backups", (req, res) => {
     const data = readBackupFileSecured();
     return res.json(data);
   });
@@ -634,6 +819,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       return res.status(500).json({ error: `Hệ Thống lưu trữ bị gián đoạn: ${err.message || err}` });
     }
   });
+
 
   // Mount API router
   app.use("/ais-api", apiRouter);

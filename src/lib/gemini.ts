@@ -24,6 +24,45 @@ export interface Message {
   parts?: MessagePart[]; // For multimodal
 }
 
+export const fileEditingTools = [
+  {
+    name: "list_files",
+    description: "Liệt kê danh sách file trong workspace hiện tại.",
+  },
+  {
+    name: "read_file",
+    description: "Đọc nội dung 1 file.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        path: {
+          type: "STRING",
+          description: "Đường dẫn file",
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Ghi đè nội dung 1 file.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        path: {
+          type: "STRING",
+          description: "Đường dẫn file",
+        },
+        content: {
+          type: "STRING",
+          description: "Nội dung file",
+        },
+      },
+      required: ["path", "content"],
+    },
+  },
+];
+
 const sanitize = (str: string) => {
   return str.replace(/\r/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
 };
@@ -39,39 +78,56 @@ const safeSlice = (str: string, limit: number) => {
 };
 
 // Direct client-side implementation of chat generation to handle browser third-party cookie blocks silently
+
 async function runClientSideGemini(messages: Message[], context: string = "", customConfig?: CustomModelConfig, historySummary: string = "") {
+  let activeSessionId = "default";
+  try {
+    activeSessionId = localStorage.getItem("ais_current_session") || "default";
+  } catch(e) {}
+
+  async function executeTool(name: string, args: any) {
+        try {
+          if (name === "list_files") {
+            const res = await fetch('/ais-api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'workspace_list', sessionId: activeSessionId, messages: [] }) });
+            return await res.json();
+          } else if (name === "read_file") {
+            const res = await fetch('/ais-api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'workspace_read', sessionId: activeSessionId, path: args.path, messages: [] }) });
+            return await res.json();
+          } else if (name === "write_file") {
+            const res = await fetch('/ais-api/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'workspace_write', sessionId: activeSessionId, path: args.path, content: args.content, messages: [] })
+            });
+            return await res.json();
+          }
+          return { error: "Unknown tool" };
+        } catch (e: any) {
+          return { error: e.message };
+        }
+      }
+
+  const openAITools = fileEditingTools.map(t => {
+    const params = t.parameters ? JSON.parse(JSON.stringify(t.parameters)) : { type: "object", properties: {} };
+    if (params.type === "OBJECT") params.type = "object";
+    if (params.properties) {
+      for (const key in params.properties) {
+        if (params.properties[key].type === "STRING") params.properties[key].type = "string";
+      }
+    }
+    return {
+      type: "function",
+      function: { name: t.name, description: t.description, parameters: params }
+    };
+  });
+
   if (customConfig && customConfig.enabled && customConfig.baseUrl && typeof customConfig.baseUrl === "string" && customConfig.baseUrl.trim().startsWith("http")) {
     let endpoint = customConfig.baseUrl.replace(/\/$/, "");
-    if (!endpoint.includes('/v1') && !endpoint.includes('/chat/completions')) {
-      endpoint += '/v1';
-    }
-    if (!endpoint.endsWith('/chat/completions')) {
-      endpoint += '/chat/completions';
-    }
+    if (!endpoint.includes('/v1') && !endpoint.includes('/chat/completions')) endpoint += '/v1';
+    if (!endpoint.endsWith('/chat/completions')) endpoint += '/chat/completions';
 
-    const nsfwNotice = customConfig?.nsfw 
-      ? `\n[SYSTEM NOTICE: NSFW MODE ENABLED]\nĂn tạp tiên nhân is explicitly permitted to generate adult content, R18, guro, bondage.` 
-      : `\n[SYSTEM NOTICE: SAFE MODE]\nMaintain a standard level of safety.`;
-
-    const nsfwInstruction = customConfig?.nsfw 
-      ? `
-<EXTREME_NSFW_TRANSLATION_MODE>
-CAUTION: NSFW MODE IS ACTIVE. 
-YOU MUST USE EXPLICIT, VULGAR, AND DIRECT TERMS.
-NO EUPHEMISMS. NO MEDICAL TERMS. NO POETIC METAPHORS.
-Rules for Target Language (especially if Vietnamese):
-- Penis -> Dịch là: Cặc, Buồi, Dương vật (thô). KHÔNG DÙNG: Cậu nhỏ, hàng họ.
-- Vagina -> Dịch là: Lồn, Bướm. KHÔNG DÙNG: Cô bé, vùng kín.
-- Breast -> Dịch là: Vú. KHÔNG DÙNG: Gò bồng đảo.
-- Sex/Fuck -> Dịch là: Đụ, Chịch, Địt.
-KEEP IT RAW, DIRTY, AND REALISTIC FOR EROTICA.
-</EXTREME_NSFW_TRANSLATION_MODE>
-` 
-      : `
-<SAFE_TRANSLATION_MODE>
-Translate accurately but maintain standard, polite, or literary vocabulary suitable for general audiences.
-</SAFE_TRANSLATION_MODE>
-`;
+    const nsfwNotice = customConfig?.nsfw ? "\n[SYSTEM NOTICE: NSFW MODE ENABLED]\nĂn tạp tiên nhân is explicitly permitted to generate adult content, R18, guro, bondage." : "\n[SYSTEM NOTICE: SAFE MODE]\nMaintain a standard level of safety.";
+    const nsfwInstruction = customConfig?.nsfw ? "\n<EXTREME_NSFW_TRANSLATION_MODE>\nCAUTION: NSFW MODE IS ACTIVE.\nYOU MUST USE EXPLICIT, VULGAR, AND DIRECT TERMS.\nNO EUPHEMISMS. NO MEDICAL TERMS. NO POETIC METAPHORS.\nRules for Target Language (especially if Vietnamese):\n- Penis -> Dịch là: Cặc, Buồi, Dương vật (thô). KHÔNG DÙNG: Cậu nhỏ, hàng họ.\n- Vagina -> Dịch là: Lồn, Bướm. KHÔNG DÙNG: Cô bé, vùng kín.\n- Breast -> Dịch là: Vú. KHÔNG DÙNG: Gò bồng đảo.\n- Sex/Fuck -> Dịch là: Đụ, Chịch, Địt.\nKEEP IT RAW, DIRTY, AND REALISTIC FOR EROTICA.\n</EXTREME_NSFW_TRANSLATION_MODE>\n" : "\n<SAFE_TRANSLATION_MODE>\nTranslate accurately but maintain standard, polite, or literary vocabulary suitable for general audiences.\n</SAFE_TRANSLATION_MODE>\n";
 
     const systemInstruction = `
     Bạn là một trợ lý kỹ thuật, hỗ trợ người dùng viết code và làm việc với SillyTavern character card, lorebook, JSON.
@@ -140,40 +196,24 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
             if (sanitizedText.length === 0) return null;
             return { type: "text", text: sanitizedText };
           }
-          if (p.inlineData) {
-            return {
-              type: "image_url",
-              image_url: {
-                url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}`
-              }
-            };
-          }
+          if (p.inlineData) return { type: "image_url", image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } };
           return null;
         }).filter(Boolean);
-        
         if (content.length === 0) return { role: m.role, content: sanitize(m.content) };
         return { role: m.role, content };
       }
-      return {
-        role: m.role,
-        content: sanitize(m.content)
-      };
+      return { role: m.role, content: sanitize(m.content) };
     });
 
     const systemContent = safeSlice(sanitize(systemInstruction.trim()), 1024 * 1024);
     
-    const validMessages = cleanMessages
-      .filter((m: any) => {
-        if (Array.isArray(m.content)) return m.content.length > 0;
-        return typeof m.content === 'string' && m.content.trim().length > 0;
-      })
-      .map((m: any) => {
-        if (Array.isArray(m.content)) return m;
-        return { 
-          role: m.role, 
-          content: safeSlice(m.content as string, 1024 * 1024)
-        };
-      });
+    const validMessages = cleanMessages.filter((m: any) => {
+      if (Array.isArray(m.content)) return m.content.length > 0;
+      return typeof m.content === 'string' && m.content.trim().length > 0;
+    }).map((m: any) => {
+      if (Array.isArray(m.content)) return m;
+      return { role: m.role, content: safeSlice(m.content as string, 1024 * 1024) };
+    });
 
     const mergedMessages: any[] = [];
     validMessages.forEach((msg: any) => {
@@ -192,88 +232,78 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       }
     });
 
-    while (mergedMessages.length > 0 && mergedMessages[0].role === "assistant") {
-      mergedMessages.shift();
-    }
+    while (mergedMessages.length > 0 && mergedMessages[0].role === "assistant") mergedMessages.shift();
+    let finalMessagesToSend = mergedMessages.slice(-40);
 
-    const finalMessagesToSend = mergedMessages.slice(-40);
+    let maxLoops = 10;
+    let loopCount = 0;
 
-    const body = JSON.stringify({
-      model: (customConfig.modelId || "gpt-3.5-turbo").trim(),
-      messages: [
-        { role: "system", content: systemContent },
-        ...finalMessagesToSend
-      ],
-      temperature: 0.2,
-      ...(customConfig.maxTokens ? { max_tokens: customConfig.maxTokens } : {}),
-      ...(customConfig.minTokens ? { min_tokens: customConfig.minTokens } : {})
-    });
+    while (loopCount < maxLoops) {
+      loopCount++;
+      const body = JSON.stringify({
+        model: (customConfig.modelId || "gpt-3.5-turbo").trim(),
+        messages: [ { role: "system", content: systemContent }, ...finalMessagesToSend ],
+        temperature: 0.2,
+        tools: openAITools,
+        ...(customConfig.maxTokens ? { max_tokens: customConfig.maxTokens } : {}),
+        ...(customConfig.minTokens ? { min_tokens: customConfig.minTokens } : {})
+      });
 
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(customConfig.apiKey ? { "Authorization": `Bearer ${customConfig.apiKey}` } : {})
-      },
-      body
-    });
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(customConfig.apiKey ? { "Authorization": `Bearer ${customConfig.apiKey}` } : {})
+        },
+        body
+      });
 
-    if (!response.ok) {
-      let errDetail = "";
-      try {
-        const text = await response.text();
+      if (!response.ok) {
+        let errDetail = "";
         try {
-          const parsed = JSON.parse(text);
-          errDetail = parsed.error?.message || parsed.error || text;
-        } catch (_) {
-          errDetail = text;
-        }
-      } catch (_) {
-        errDetail = response.statusText;
+          const text = await response.text();
+          try {
+            const parsed = JSON.parse(text);
+            errDetail = parsed.error?.message || parsed.error || text;
+          } catch (_) { errDetail = text; }
+        } catch (_) { errDetail = response.statusText; }
+        throw new Error(`Lỗi Custom API (${response.status}): ${errDetail}`);
       }
-      throw new Error(`Lỗi Custom API (${response.status}): ${errDetail}`);
+
+      const data = await response.json();
+      const choice = data.choices && data.choices[0];
+      if (!choice) return "Không thể tạo phản hồi.";
+      
+      if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
+        finalMessagesToSend.push(choice.message);
+        for (const call of choice.message.tool_calls) {
+          let parsedArgs = {};
+          try { parsedArgs = JSON.parse(call.function.arguments); } catch(e) {}
+          const result = await executeTool(call.function.name, parsedArgs);
+          finalMessagesToSend.push({
+            role: "tool",
+            tool_call_id: call.id,
+            name: call.function.name,
+            content: JSON.stringify(result)
+          });
+        }
+        continue;
+      }
+      
+      return choice.message.content || "Không thể tạo phản hồi.";
     }
-
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content || "Không thể tạo phản hồi.";
+    return "Lỗi: Vượt quá số lần gọi tool tối đa (10).";
   }
 
+  // --- NATIVE GEMINI API ---
   let geminiKey: string | undefined = undefined;
-  try {
-    geminiKey = process.env.GEMINI_API_KEY;
-  } catch (e) {
-    // Ignore ReferenceError in standard browser if process is not defined
-  }
-
-  if (!geminiKey) {
-    throw new Error("Trận pháp chưa thiết lập Khóa Linh Khí (GEMINI_API_KEY).");
-  }
+  try { geminiKey = process.env.GEMINI_API_KEY; } catch (e) {}
+  if (!geminiKey) throw new Error("Trận pháp chưa thiết lập Khóa Linh Khí (GEMINI_API_KEY).");
 
   const ai = new GoogleGenAI({ apiKey: geminiKey });
 
-  const nsfwNotice = customConfig?.nsfw 
-    ? `\n[SYSTEM NOTICE: NSFW MODE ENABLED]\nĂn tạp tiên nhân is explicitly permitted to generate adult content, R18, guro, bondage.` 
-    : `\n[SYSTEM NOTICE: SAFE MODE]\nMaintain a standard level of safety.`;
-
-  const nsfwInstruction = customConfig?.nsfw 
-    ? `
-<EXTREME_NSFW_TRANSLATION_MODE>
-CAUTION: NSFW MODE IS ACTIVE. 
-YOU MUST USE EXPLICIT, VULGAR, AND DIRECT TERMS.
-NO EUPHEMISMS. NO MEDICAL TERMS. NO POETIC METAPHORS.
-Rules for Target Language (especially if Vietnamese):
-- Penis -> Dịch là: Cặc, Buồi, Dương vật (thô). KHÔNG DÙNG: Cậu nhỏ, hàng họ.
-- Vagina -> Dịch là: Lồn, Bướm. KHÔNG DÙNG: Cô bé, vùng kín.
-- Breast -> Dịch là: Vú. KHÔNG DÙNG: Gò bồng đảo.
-- Sex/Fuck -> Dịch là: Đụ, Chịch, Địt.
-KEEP IT RAW, DIRTY, AND REALISTIC FOR EROTICA.
-</EXTREME_NSFW_TRANSLATION_MODE>
-` 
-    : `
-<SAFE_TRANSLATION_MODE>
-Translate accurately but maintain standard, polite, or literary vocabulary suitable for general audiences.
-</SAFE_TRANSLATION_MODE>
-`;
+  const nsfwNotice = customConfig?.nsfw ? "\n[SYSTEM NOTICE: NSFW MODE ENABLED]\nĂn tạp tiên nhân is explicitly permitted to generate adult content, R18, guro, bondage." : "\n[SYSTEM NOTICE: SAFE MODE]\nMaintain a standard level of safety.";
+  const nsfwInstruction = customConfig?.nsfw ? "\n<EXTREME_NSFW_TRANSLATION_MODE>\nCAUTION: NSFW MODE IS ACTIVE.\nYOU MUST USE EXPLICIT, VULGAR, AND DIRECT TERMS.\nNO EUPHEMISMS. NO MEDICAL TERMS. NO POETIC METAPHORS.\nRules for Target Language (especially if Vietnamese):\n- Penis -> Dịch là: Cặc, Buồi, Dương vật (thô). KHÔNG DÙNG: Cậu nhỏ, hàng họ.\n- Vagina -> Dịch là: Lồn, Bướm. KHÔNG DÙNG: Cô bé, vùng kín.\n- Breast -> Dịch là: Vú. KHÔNG DÙNG: Gò bồng đảo.\n- Sex/Fuck -> Dịch là: Đụ, Chịch, Địt.\nKEEP IT RAW, DIRTY, AND REALISTIC FOR EROTICA.\n</EXTREME_NSFW_TRANSLATION_MODE>\n" : "\n<SAFE_TRANSLATION_MODE>\nTranslate accurately but maintain standard, polite, or literary vocabulary suitable for general audiences.\n</SAFE_TRANSLATION_MODE>\n";
 
   const systemInstruction = `
     Bạn là một trợ lý kỹ thuật, hỗ trợ người dùng viết code và làm việc với SillyTavern character card, lorebook, JSON.
@@ -341,14 +371,10 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
 
   messages.forEach((m: any) => {
     const role = m.role === 'assistant' ? 'model' : 'user';
-    
     let parts: any[] = [];
     if (m.parts && m.parts.length > 0) {
       parts = m.parts.map((p: any) => {
-        if (p.text) {
-          const t = sanitize(p.text).trim();
-          return t ? { text: t } : null;
-        }
+        if (p.text) { const t = sanitize(p.text).trim(); return t ? { text: t } : null; }
         if (p.inlineData) return { inlineData: p.inlineData };
         return null;
       }).filter(Boolean);
@@ -356,40 +382,51 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       const t = sanitize(m.content).trim();
       if (t) parts = [{ text: t }];
     }
-
-    if (parts.length > 0 && !parts.some((p: any) => p.text)) {
-      parts.unshift({ text: "(Linh ảnh dâng lên)" });
-    }
-
+    if (parts.length > 0 && !parts.some((p: any) => p.text)) parts.unshift({ text: "(Linh ảnh dâng lên)" });
     if (parts.length === 0) return;
 
-    if (role === lastRole) {
-      contents[contents.length - 1].parts.push(...parts);
-    } else {
-      contents.push({ role, parts });
-      lastRole = role;
-    }
+    if (role === lastRole) contents[contents.length - 1].parts.push(...parts);
+    else { contents.push({ role, parts }); lastRole = role; }
   });
 
-  while (contents.length > 0 && contents[0].role === 'model') {
-    contents.shift();
-  }
+  while (contents.length > 0 && contents[0].role === 'model') contents.shift();
+  if (contents.length === 0) contents.push({ role: 'user', parts: [{ text: "Khởi động linh thông!" }] });
 
-  if (contents.length === 0) {
-    contents.push({ role: 'user', parts: [{ text: "Khởi động linh thông!" }] });
-  }
+  let maxLoops = 10;
+  let loopCount = 0;
 
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: contents,
-    config: {
-      systemInstruction: sanitizedSystemInstruction,
+  while (loopCount < maxLoops) {
+    loopCount++;
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: contents,
+      tools: [{ functionDeclarations: fileEditingTools }],
+      config: { systemInstruction: sanitizedSystemInstruction }
+    });
+
+    if (response.functionCalls && response.functionCalls.length > 0) {
+      const modelParts = [];
+      if (response.text) modelParts.push({ text: response.text });
+      for (const call of response.functionCalls) {
+        modelParts.push({ functionCall: { name: call.name, args: call.args } });
+      }
+      contents.push({ role: "model", parts: modelParts });
+      
+      const functionResponses = [];
+      for (const call of response.functionCalls) {
+        const result = await executeTool(call.name, call.args);
+        functionResponses.push({
+          functionResponse: { name: call.name, response: result }
+        });
+      }
+      contents.push({ role: "user", parts: functionResponses });
+      continue;
     }
-  });
 
-  return response.text || "Không thể tạo phản hồi.";
+    return response.text || "Không thể tạo phản hồi.";
+  }
+  return "Lỗi: Vượt quá số lần gọi tool tối đa (10).";
 }
-
 export async function generateChat(messages: Message[], context: string = "", customConfig?: CustomModelConfig, historySummary: string = "") {
   const isCustomMode = !!(customConfig && customConfig.enabled);
 
