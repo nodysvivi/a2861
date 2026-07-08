@@ -78,7 +78,7 @@ KeyboardKey.displayName = "KeyboardKey";
 const CodeBlock = memo(({ language, children }: { language: string, children: string }) => {
   return (
     <div className="rounded-xl overflow-hidden my-6 border border-[var(--border)] bg-[#050505] shadow-xl group">
-      <div className="bg-[#18181b] px-4 py-2.5 text-[10px] font-sans font-bold text-[var(--text-secondary)] flex items-center justify-between border-b border-[var(--border)]">
+      <div className="bg-white/5 px-4 py-2.5 text-[10px] font-sans font-bold text-[var(--text-secondary)] flex items-center justify-between border-b border-[var(--border)]">
         <span className="tracking-widest capitalize">{language}</span>
         <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
           <button 
@@ -139,7 +139,7 @@ const ChatMessage = memo(({ msg, isLast }: { msg: Message, isLast: boolean }) =>
       <div className={cn(
         "rounded-2xl px-5 py-4",
         msg.role === "user" 
-          ? "bg-[var(--surface)] border border-[var(--border)] text-[14px] leading-relaxed break-words max-w-[85%]" 
+          ? "glass-card text-[14px] leading-relaxed break-words max-w-[85%]" 
           : "bg-transparent w-full border-none max-w-full overflow-hidden shadow-sm" 
       )}>
         {msg.role === "user" ? (
@@ -238,7 +238,7 @@ const pruneHistoryBackups = (valueStr: string, level: number): string => {
         if (index >= 2 && Array.isArray(newItem.messages)) {
           newItem.messages = newItem.messages.slice(-5).map((m: any) => {
             if (m && typeof m.content === "string" && m.content.length > 1000) {
-              return { ...m, content: m.content.slice(0, 1000) + "\n\n*[Linh Hồi Ký rút gọn để tránh QuotaExceeded]*" };
+              return { ...m, content: m.content.slice(0, 1000) + "\n\n*[Lịch sử rút gọn để tránh quá tải]*" };
             }
             return m;
           });
@@ -464,6 +464,7 @@ export default function App() {
   const [connectionStatus, setConnectionStatus] = useState<"idle" | "testing" | "success" | "error">("idle");
   const [connectionMsg, setConnectionMsg] = useState("");
   
+  const [activeMainTab, setActiveMainTab] = useState<"config" | "chat" | "files">("chat");
   // Tab handling state
   const [activeTab, setActiveTab] = useState<'code' | 'file' | 'preview'>(() => {
     return (safeLocalStorage.getItem("ais_active_tab") as any) || 'code';
@@ -535,8 +536,8 @@ export default function App() {
 
         const firstUser = messages.find(m => m.role === "user");
         let previewText = firstUser ? firstUser.content : "Cuộc trò chuyện chưa có tóm tắt";
-        if (previewText.startsWith("[LINH LỆNH/CHIẾU CHỈ]:")) {
-          previewText = previewText.replace("[LINH LỆNH/CHIẾU CHỈ]:", "").trim();
+        if (previewText.startsWith("[LỆNH TỐI CAO]:")) {
+          previewText = previewText.replace("[LỆNH TỐI CAO]:", "").trim();
         }
         if (previewText.length > 55) {
           previewText = previewText.slice(0, 55) + "...";
@@ -642,7 +643,7 @@ export default function App() {
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(backups));
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute("href", dataStr);
-      downloadAnchor.setAttribute("download", `LinhChau_HoiUc_${Date.now()}.json`);
+      downloadAnchor.setAttribute("download", `ChatHistory_${Date.now()}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
@@ -782,7 +783,7 @@ export default function App() {
       const compressPrompt: Message[] = [
         {
           role: "user",
-          content: `Vui lòng tóm tắt lịch sử trò chuyện này bằng tiếng Việt dưới phong cách Tu Tiên dịu dàng của trợ lý. Hãy nêu bật cực kỳ ngắn gọn các yêu cầu, lỗi đã được giải quyết (fix), và mã nguồn nào đã kết hợp để lưu giữ dấu ấn hệ thống. Không viết mã nguồn dài dòng, tối đa 3-5 câu.\n\nNhật ký đối thoại:\n${structuredText}`
+          content: `Vui lòng tóm tắt lịch sử trò chuyện này bằng tiếng Việt dưới phong cách chuyên nghiệp, thân thiện của trợ lý. Hãy nêu bật cực kỳ ngắn gọn các yêu cầu, lỗi đã được giải quyết (fix), và mã nguồn nào đã kết hợp để lưu giữ dấu ấn hệ thống. Không viết mã nguồn dài dòng, tối đa 3-5 câu.\n\nNhật ký đối thoại:\n${structuredText}`
         }
       ];
       
@@ -879,7 +880,7 @@ export default function App() {
         if (text.includes("Cookie check") || text.includes("<!doctype html") || text.includes("<!DOCTYPE html") || contentType?.includes("text/html")) {
           throw new Error("hệ thống yêu cầu xác thực Dữ liệu (Cookie check) hoặc Iframe bị chặn. Vui lòng bấm MỞ TRÊN TAB MỚI ở đầu trang.");
         }
-        const serverSource = xAisServer ? `(Nguồn: ${xAisServer})` : "(Nguồn: Kết giới ngoài hệ thống)";
+        const serverSource = xAisServer ? `(Nguồn: ${xAisServer})` : "(Nguồn: Môi trường ngoài hệ thống)";
         console.warn(`Error response from ${finalUrl}:`, text.slice(0, 500));
         throw new Error(`Lỗi hệ thống từ ${serverSource} (${res.status}): ${text.slice(0, 100)}...`);
       }
@@ -889,7 +890,7 @@ export default function App() {
          if (text.includes("Cookie check") || text.includes("<!doctype html") || text.includes("<!DOCTYPE html") || contentType?.includes("text/html")) {
            throw new Error("hệ thống yêu cầu xác thực Dữ liệu (Cookie check) hoặc Iframe bị chặn. Vui lòng bấm MỞ TRÊN TAB MỚI ở đầu trang.");
          }
-         const serverSource = xAisServer ? `(Nguồn: ${xAisServer})` : "(Nguồn: Kết giới ngoài hệ thống)";
+         const serverSource = xAisServer ? `(Nguồn: ${xAisServer})` : "(Nguồn: Môi trường ngoài hệ thống)";
          console.error(`Non-JSON response from ${finalUrl}:`, text.slice(0, 500));
          throw new Error(`Phản hồi từ ${serverSource} không phải tinh thạch (JSON). Có thể do xung đột định hướng (Routing) hoặc bị Cache kết giới. Vui lòng bấm MỞ TRÊN TAB MỚI để bứt phá.`);
       }
@@ -1038,7 +1039,7 @@ export default function App() {
       });
       if (data.data) {
         setConnectionStatus("success");
-        setConnectionMsg("✨ Trận pháp thông suốt! Khí huyết dồi dào, sẵn sàng độ kiếp.");
+        setConnectionMsg("✨ Hệ thống kết nối thành công! Đã sẵn sàng hoạt động.");
       } else {
         throw new Error("Phản hồi không phải là tinh thạch (chuẩn OpenAI).");
       }
@@ -1071,7 +1072,7 @@ export default function App() {
           setCustomModelId(models[0]);
         }
       } else {
-        throw new Error("Linh căn dị dạng, không đúng chuẩn OpenAI.");
+        throw new Error("Định dạng model không đúng, không đúng chuẩn OpenAI.");
       }
     } catch (err: any) {
       setConnectionStatus("error");
@@ -1381,7 +1382,7 @@ export default function App() {
       const totalSize = (selectedFiles.reduce((acc, f) => acc + f.size, 0) / 1024).toFixed(1);
       setMessages(prev => [...prev, { 
         role: "assistant", 
-        content: `✅ **Đã xử lý tệp mới:** ${names} (${totalSize} KB)\n\nĐã đọc và ghi nhớ nội dung mã nguồn bạn vừa gửi. Bạn muốn hỗ trợ việc gì tiếp theo? (✿˵◡‿◡˵)` 
+        content: `✅ **Đã xử lý tệp mới:** ${names} (${totalSize} KB)\n\nĐã đọc và ghi nhớ nội dung mã nguồn bạn vừa gửi. Bạn muốn hỗ trợ việc gì tiếp theo? ` 
       }]);
     } catch (error: any) {
       console.error("Error analyzing files client-side:", error);
@@ -1401,7 +1402,7 @@ export default function App() {
       setContext("");
     } else {
       // Small notice that context might be stale
-      console.warn("Một tệp đã bị xóa, nhưng dữ liệu (context) cũ vẫn còn lưu giữ. Hãy 'Tẩy Linh' nếu muốn làm mới hoàn toàn.");
+      console.warn("Một tệp đã bị xóa, nhưng dữ liệu (context) cũ vẫn còn lưu giữ. Hãy 'Xóa Chat' nếu muốn làm mới hoàn toàn.");
     }
   };
 
@@ -1515,7 +1516,7 @@ export default function App() {
             let titleType = "Dữ liệu yếu";
 
             if (isRateLimit) {
-              titleType = "Trận pháp chạm giới hạn Thiên Đạo (Tốc độ tối đa)";
+              titleType = "Đạt giới hạn máy chủ (Tốc độ tối đa)";
               // Rate limit needs a large delay, e.g., 6 seconds on first retry, 12 seconds on second, etc. To clear windows.
               baseDelay = 6000 * attempts;
               if (baseDelay < 6000) baseDelay = 6000;
@@ -1545,7 +1546,7 @@ export default function App() {
       if (success) {
         setMessages([...newMessages, { role: "assistant", content: finalResult }]);
       } else {
-        throw lastError || new Error("Thiên Đạo vô thường không phản hồi.");
+        throw lastError || new Error("Máy chủ không phản hồi.");
       }
     } catch (error: any) {
       console.error("[SYS] Direct chat error caught:", error);
@@ -1561,7 +1562,7 @@ export default function App() {
 
   const handleCommand = () => {
     if (!inputValue.trim()) return;
-    handleSend(`[LINH LỆNH/CHIẾU CHỈ]: ${inputValue}`);
+    handleSend(`[LỆNH TỐI CAO]: ${inputValue}`);
   };
 
   const handleContinueWork = () => {
@@ -1576,10 +1577,10 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-full bg-[var(--bg)] text-[var(--text-primary)] p-6 gap-5 overflow-hidden font-sans">
-      <header className="flex justify-between items-center pb-2 border-b border-[var(--border)] shrink-0">
+    <div className="flex flex-col h-screen w-full bg-[var(--bg)] text-[var(--text-primary)] overflow-hidden font-sans">
+      <header className="h-20 flex justify-between items-center px-10 border-b border-[var(--border)] shrink-0">
         <div className="flex items-center gap-4">
-          <div className="font-extrabold text-xl tracking-tighter">
+          <div className="text-2xl font-bold tracking-tighter serif-title uppercase">
             CODE<span className="text-[var(--accent)]">FLOW</span>
           </div>
         </div>
@@ -1589,11 +1590,19 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-[280px_1fr_280px] gap-5 min-h-0">
+      <main className="flex-1 flex flex-col min-h-0 px-4 lg:px-10 py-4 lg:py-8">
+        {/* Mobile Main Tabs */}
+        <div className="lg:hidden flex border-b border-[var(--border)] mb-6 shrink-0 overflow-x-auto custom-scrollbar">
+          <button onClick={() => setActiveMainTab('config')} className={cn("px-4 py-3 text-[10px] font-bold whitespace-nowrap uppercase tracking-wider transition-all", activeMainTab === 'config' ? "text-[var(--accent)] border-b-2 border-[var(--accent)]" : "text-[var(--text-secondary)] opacity-60 hover:opacity-100")}>Cấu hình</button>
+          <button onClick={() => setActiveMainTab('chat')} className={cn("px-4 py-3 text-[10px] font-bold whitespace-nowrap uppercase tracking-wider transition-all", activeMainTab === 'chat' ? "text-[var(--accent)] border-b-2 border-[var(--accent)]" : "text-[var(--text-secondary)] opacity-60 hover:opacity-100")}>Chat & Code</button>
+          <button onClick={() => setActiveMainTab('files')} className={cn("px-4 py-3 text-[10px] font-bold whitespace-nowrap uppercase tracking-wider transition-all", activeMainTab === 'files' ? "text-[var(--accent)] border-b-2 border-[var(--accent)]" : "text-[var(--text-secondary)] opacity-60 hover:opacity-100")}>Danh sách Tệp</button>
+        </div>
+
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[280px_1fr_280px] gap-8 min-h-0">
         {/* Left Column Configs */}
-        <section className="flex flex-col gap-5 overflow-y-auto custom-scrollbar pr-1 pb-1 min-h-0">
+        <section className={cn("flex-col gap-5 overflow-y-auto custom-scrollbar pr-1 pb-1 min-h-0", activeMainTab === 'config' ? "flex" : "hidden lg:flex")}>
           {/* Configurations Card */}
-          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col shrink-0">
+          <div className="glass-card rounded-2xl p-4 flex flex-col shrink-0">
             <div 
               className="flex justify-between items-center cursor-pointer group" 
               onClick={() => setShowSettings(!showSettings)}
@@ -1668,7 +1677,7 @@ export default function App() {
                   )}
 
                   <div className="space-y-1.5 flex flex-col">
-                    <label className="text-[10px] uppercase text-[var(--text-secondary)] font-bold">Model ID / Linh Căn</label>
+                    <label className="text-[10px] uppercase text-[var(--text-secondary)] font-bold">Model ID / Model ID</label>
                     <input 
                       list="available-models-list"
                       value={customModelId}
@@ -1727,7 +1736,7 @@ export default function App() {
           </div>
 
           {/* NSFW Toggle Card */}
-          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col shrink-0">
+          <div className="glass-card rounded-2xl p-4 flex flex-col shrink-0">
              <label className="flex items-center justify-between cursor-pointer group">
                 <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] font-bold group-hover:text-rose-500 transition-colors">
                   <Flame size={14} className="opacity-70 group-hover:opacity-100" />
@@ -1746,7 +1755,7 @@ export default function App() {
           </div>
 
           {/* Auto-Retry Toggle Card */}
-          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col shrink-0 gap-3">
+          <div className="glass-card rounded-2xl p-4 flex flex-col shrink-0 gap-3">
              <label className="flex items-center justify-between cursor-pointer group">
                 <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] font-bold group-hover:text-amber-500 transition-colors">
                   <RefreshCw size={13} className="opacity-70 group-hover:opacity-100 animate-spin-slow" />
@@ -1852,10 +1861,10 @@ export default function App() {
           </section>
 
         {/* Center Main Tabbed Interface */}
-        <section className="flex flex-col min-h-0 bg-gradient-to-br from-[#18181b] to-[#111113] border border-[var(--border)] rounded-2xl overflow-hidden shadow-2xl relative">
+        <section className={cn("flex-col min-h-0 glass-card rounded-2xl overflow-hidden shadow-2xl relative", activeMainTab === 'chat' ? "flex" : "hidden lg:flex")}>
           
           {/* Tabs Header */}
-          <div className="flex border-b border-[var(--border)] bg-[#09090b]/80 px-4 pt-3 gap-2 flex-shrink-0">
+          <div className="flex border-b border-[var(--border)] bg-[#050505]/80 px-4 pt-3 gap-2 flex-shrink-0">
             <button 
               onClick={() => setActiveTab('code')}
               className={cn("px-4 py-2.5 text-[11px] font-bold uppercase tracking-wider rounded-t-lg flex items-center gap-2 border border-b-0 transition-all", activeTab === 'code' ? "bg-[var(--surface)] text-[var(--accent)] border-[var(--border)]" : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-white")}
@@ -1882,7 +1891,7 @@ export default function App() {
                 {/* Chat Header inside tab */}
                 <div className="flex items-center justify-between px-6 py-2 border-b border-[var(--border)] bg-white/5 shrink-0">
                   <div className="flex items-center gap-2 text-[10px] font-bold text-[var(--text-secondary)] uppercase tracking-widest">
-                    <Terminal size={12} /> LINH LINH ĐÀM ĐẠO
+                    <Terminal size={12} /> MÀN HÌNH CHAT
                   </div>
                   <div className="flex items-center gap-2.5">
                     <button 
@@ -1896,7 +1905,7 @@ export default function App() {
                       title="bản lưu lịch sử - Lưu giữ an toàn 10 cuộc trò chuyện gần nhất"
                     >
                       <History size={11} className={cn("opacity-75", showBackupsPanel ? "animate-spin text-amber-400" : "")} />
-                      HỒI KÝ ĐÀM ĐẠO ({backups.length})
+                      LỊCH SỬ CHAT ({backups.length})
                     </button>
                     <button 
                       onClick={clearChat}
@@ -1915,7 +1924,7 @@ export default function App() {
                     <div className="flex items-start gap-2.5 text-rose-200">
                       <AlertCircle size={15} className="text-rose-400 shrink-0 mt-0.5 animate-bounce" />
                       <div className="text-[10.5px] leading-relaxed">
-                        <strong className="text-rose-300">💥 HUYNH ĐANG ĐÀM ĐẠO TRONG KIẾT GIỚI IFRAME BỊ GIỚI HẠN!</strong>
+                        <strong className="text-rose-300">💥 ỨNG DỤNG ĐANG CHẠY TRONG IFRAME BỊ GIỚI HẠN!</strong>
                         <p className="opacity-90 mt-0.5">
                           Trình duyệt sẽ <strong>tự động xoá sạch bộ nhớ tạm (reset lịch sử)</strong> khi bạn đóng hoặc tải lại tab nhúng này (do chính sách bảo mật iframe chéo trang). Hãy bấm <strong>"MỞ TRÊN TAB MỚI" (Launch App)</strong> ở góc trên bên phải để trò chuyện trực tiếp và giữ lưu vĩnh viễn không bao giờ mất!
                         </p>
@@ -2159,13 +2168,13 @@ export default function App() {
                 </div>
 
                 {/* Input Form Box */}
-                <div className="bg-[var(--surface)] border border-[var(--border)] m-4 rounded-xl shadow-lg shrink-0 flex flex-col p-2 space-y-2 focus-within:border-[var(--accent)]/50 transition-colors">
+                <div className="glass-card m-4 rounded-xl shadow-lg shrink-0 flex flex-col p-2 space-y-2 focus-within:border-[var(--accent)]/50 transition-colors">
                    {selectedImages.length > 0 && (
                      <div className="px-3 pt-2 flex flex-col gap-2 border-b border-[var(--border)]/30 pb-2">
                        <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                          <span className="flex items-center gap-1.5">
                            <span className="animate-ping inline-block w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-                           🔮 Linh ảnh tích tụ ({selectedImages.length}/5)
+                           🔮 Hình ảnh đính kèm ({selectedImages.length}/5)
                          </span>
                          {imageError && <span className="text-rose-400 font-sans text-[10px] normal-case">{imageError}</span>}
                        </div>
@@ -2194,7 +2203,7 @@ export default function App() {
                      value={inputValue}
                      onChange={(e) => setInputValue(e.target.value)}
                      onKeyDown={handleKeyDown}
-                     placeholder="trợ lý đang đợi lời dặn dò từ bạn... (✿˵◡‿◡˵)"
+                     placeholder="Nhập mô tả của bạn để bắt đầu..."
                      className="w-full bg-transparent border-none text-[14px] leading-relaxed resize-none focus:outline-none placeholder:text-slate-600 px-3 pt-2 min-h-[60px] max-h-[250px] custom-scrollbar"
                    />
                    <div className="flex justify-between items-center px-2 pb-1">
@@ -2233,15 +2242,15 @@ export default function App() {
                         <button
                           onClick={handleCommand}
                           disabled={!inputValue.trim() || isGenerating}
-                          title="Ban hành Linh Lệnh/Chiếu Chỉ (Mệnh lệnh tối cao)"
+                          title="Gửi tin nhắn (Ưu tiên)"
                           className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 rounded-lg p-2.5 px-3 font-bold transition-all flex items-center gap-2 text-xs"
                         >
-                          LINH LỆNH <Sword size={14} />
+                          GỬI LỆNH <Sword size={14} />
                         </button>
                         <button
                           onClick={() => handleSend()}
                           disabled={!inputValue.trim() || isGenerating}
-                          className="bg-[var(--accent)] hover:brightness-110 disabled:grayscale disabled:opacity-30 text-white rounded-lg p-2.5 px-4 font-bold transition-all flex items-center gap-2 text-xs active:scale-95"
+                          className="bg-[var(--accent)] hover:brightness-110 disabled:grayscale disabled:opacity-30 text-black rounded-lg uppercase tracking-widest p-2.5 px-4 font-bold transition-all flex items-center gap-2 text-xs active:scale-95"
                         >
                           GỬI <Send size={14} />
                         </button>
@@ -2252,7 +2261,7 @@ export default function App() {
             )}
 
             {activeTab === 'file' && (
-              <div className="flex h-full min-h-0 bg-[#09090b]">
+              <div className="flex h-full min-h-0 bg-[#050505]">
                 {/* File List Pane */}
                 <div className="w-[180px] shrink-0 border-r border-[var(--border)] bg-[#050505] p-2 flex flex-col h-full custom-scrollbar">
                   <div className="flex-1 overflow-y-auto space-y-1">
@@ -2305,9 +2314,9 @@ export default function App() {
         </section>
 
         {/* Right Column: Context Board */}
-        <section className="flex flex-col gap-5 overflow-y-auto custom-scrollbar pl-1 pb-1 min-h-0">
+        <section className={cn("flex-col gap-5 overflow-y-auto custom-scrollbar pl-1 pb-1 min-h-0", activeMainTab === 'files' ? "flex" : "hidden lg:flex")}>
           {/* Context Card */}
-          <div className="flex-1 min-h-[300px] bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col space-y-4">
+          <div className="flex-1 min-h-[300px] glass-card rounded-2xl p-4 flex flex-col space-y-4">
             <div className="text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] font-bold flex justify-between items-center">
               <span>Danh sách tệp</span>
               <div className="flex items-center gap-3">
@@ -2389,9 +2398,9 @@ export default function App() {
           </div>
 
           {/* Interactive SillyTavern Regex Assistant Card */}
-          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 flex flex-col gap-4 shrink-0">
+          <div className="glass-card rounded-2xl p-4 flex flex-col gap-4 shrink-0">
             <div className="text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] font-bold flex justify-between items-center">
-              <span>Bí Pháp bọc thoại & chính văn</span>
+              <span>Cấu hình bọc thoại & chính văn</span>
               <span className="text-[9px] bg-rose-500/20 text-rose-400 px-1.5 py-0.5 rounded font-mono font-bold uppercase">SillyTavern iOS Fix</span>
             </div>
 
@@ -2493,7 +2502,7 @@ export default function App() {
             <div className="space-y-2 pt-1 border-t border-[var(--border)]">
               <span className="text-[10px] uppercase text-[var(--text-secondary)] font-semibold flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Vũ Đài Thử Nghiệm (Interactive Sandbox)
+                Khu vực Thử Nghiệm (Interactive Sandbox)
               </span>
               
               <div className="space-y-1">
@@ -2519,7 +2528,7 @@ export default function App() {
           </div>
 
           {/* Diagnostic Widget */}
-          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
+          <div className="glass-card rounded-2xl p-4 space-y-3">
             <div className="text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] font-bold flex justify-between items-center">
               <span>hệ thống Trạng Thái</span>
               <button onClick={checkServerHealth} className="hover:text-[var(--accent)] transition-colors">
@@ -2535,18 +2544,18 @@ export default function App() {
                   serverStatus === 'offline' ? "bg-rose-500/10 text-rose-500" :
                   "bg-amber-500/10 text-amber-500"
                 )}>
-                  {serverStatus === 'online' ? 'THÔNG SUỐT' : 
-                   serverStatus === 'offline' ? 'BỊ PHONG ẤN' : 'ĐANG DÒ XÉT...'}
+                  {serverStatus === 'online' ? 'HOẠT ĐỘNG' : 
+                   serverStatus === 'offline' ? 'MẤT KẾT NỐI' : 'ĐANG DÒ XÉT...'}
                 </span>
               </div>
               {serverMetadata && (
                 <div className="pt-2 border-t border-[var(--border)] space-y-1 text-[10px]">
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500">Kết giới:</span>
+                    <span className="text-gray-500">Môi trường:</span>
                     <span className="text-gray-300 font-mono italic">{serverMetadata.env}</span>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500">Linh lực:</span>
+                    <span className="text-gray-500">Tên Server:</span>
                     <span className="text-gray-300">Antigravity-Server</span>
                   </div>
                 </div>
@@ -2554,6 +2563,7 @@ export default function App() {
             </div>
           </div>
         </section>
+              </div>
       </main>
 
       <style>{`

@@ -8,26 +8,50 @@
 
 @layer base {
   :root {
-    --bg: #09090b;
-    --surface: #18181b;
-    --border: #27272a;
-    --accent: #3b82f6;
-    --accent-glow: rgba(59, 130, 246, 0.2);
-    --text-primary: #fafafa;
-    --text-secondary: #a1a1aa;
-    --code-bg: #000000;
+    --bg: #050505;
+    --surface: rgba(255, 255, 255, 0.03);
+    --border: rgba(255, 255, 255, 0.1);
+    --border-subtle: rgba(255, 255, 255, 0.05);
+    --accent: #c5a059;
+    --accent-glow: rgba(197, 160, 89, 0.2);
+    --text-primary: #e0e0e0;
+    --text-secondary: rgba(255, 255, 255, 0.4);
+    --code-bg: #111111;
   }
-
+  
   body {
     @apply bg-[var(--bg)] text-[var(--text-primary)] font-sans antialiased;
+    margin: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  
+  #root {
+    height: 100%;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+  }
+}
+
+@layer utilities {
+  .serif-title {
+    font-family: 'Georgia', serif;
+    font-style: italic;
+  }
+  
+  .glass-card {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
   }
 }
 
 .markdown-body pre {
   @apply bg-transparent p-0 m-0;
 }
-
 .markdown-body code {
   @apply font-mono text-sm;
 }
-

@@ -13,7 +13,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  console.log("--- Bắt đầu khởi động Trận Pháp Server ---");
+  console.log("--- Bắt đầu khởi động Hệ Thống Server ---");
 
   console.log(`--- [DEBUG] NODE_ENV: ${process.env.NODE_ENV} ---`);
 
@@ -26,7 +26,7 @@ async function startServer() {
   // Custom header to verify our server is responding
   app.use((req, res, next) => {
     console.log(`[SYS] ${req.method} ${req.url}`);
-    res.setHeader('X-Ais-Server', 'Antigravity-Tien-Tu');
+    res.setHeader('X-Ais-Server', 'Antigravity-Server');
     next();
   });
 
@@ -48,7 +48,7 @@ async function startServer() {
   apiRouter.get("/health", (req, res) => {
     res.json({ 
       status: "ok", 
-      message: "Trận pháp vẫn đang vận hành tốt.",
+      message: "Hệ thống vẫn đang vận hành tốt.",
       env: process.env.NODE_ENV || 'development',
       time: new Date().toISOString()
     });
@@ -120,7 +120,7 @@ async function startServer() {
                               file.mimetype === 'application/javascript';
 
           if (file.size > 5 * 1024 * 1024 && !isLikelyText) {
-            return `File: [${file.originalname}]\nContent:\n[Dung lượng lớn hoặc là file nhị phân, Bản Tiên Tử tạm thời bỏ qua để giữ vững trận pháp.]\n---`;
+            return `File: [${file.originalname}]\nContent:\n[Dung lượng lớn hoặc là file nhị phân, Hệ thống tạm thời bỏ qua để giữ vững hệ thống.]\n---`;
           }
 
           if (file.originalname.toLowerCase().endsWith('.png')) {
@@ -160,7 +160,7 @@ async function startServer() {
     try {
       const { baseUrl, apiKey } = req.body;
       if (!baseUrl || typeof baseUrl !== "string" || !baseUrl.trim().startsWith("http")) {
-        return res.status(400).json({ error: "Địa chỉ Linh Lực của máy chủ tự chọn (baseUrl) không hợp lệ (Phải bắt đầu bằng http:// hoặc https://)." });
+        return res.status(400).json({ error: "Địa chỉ API của máy chủ tự chọn (baseUrl) không hợp lệ (Phải bắt đầu bằng http:// hoặc https://)." });
       }
 
       let url = baseUrl.trim().replace(/\/$/, "");
@@ -199,7 +199,7 @@ async function startServer() {
       } catch (fetchErr: any) {
         clearTimeout(timeoutId);
         if (fetchErr.name === 'AbortError') {
-          return res.status(504).json({ error: "Linh mạch bị nghẽn - Kết nối lấy danh sách model bị quá thời gian (Timeout 15s)." });
+          return res.status(504).json({ error: "Kết nối bị nghẽn - Kết nối lấy danh sách model bị quá thời gian (Timeout 15s)." });
         }
         throw fetchErr;
       }
@@ -423,7 +423,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
             try {
               const errData = await resFetch.json();
               if (errData.error && errData.error.code === 'upstream_capacity_exhausted') {
-                return res.status(503).json({ error: "Linh khí của Thiên Đạo (Google/OpenAI) đang bị cạn kiệt. Hãy đợi một nén nhang rồi thử lại!" });
+                return res.status(503).json({ error: "Hệ thống API (Google/OpenAI) đang quá tải. Vui lòng thử lại sau!" });
               }
               errText = errData.error?.message || errData.error || errData.message || JSON.stringify(errData);
             } catch(e) {
@@ -432,7 +432,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
                 errText = rawText || resFetch.statusText;
               } catch(e2) {}
             }
-            return res.status(resFetch.status).json({ error: `Lỗi Thiên Đạo ${resFetch.status}: ${errText}` });
+            return res.status(resFetch.status).json({ error: `Lỗi máy chủ ${resFetch.status}: ${errText}` });
           }
 
           const data = await resFetch.json();
@@ -441,7 +441,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
         } catch (fetchErr: any) {
           clearTimeout(timeoutId);
           if (fetchErr.name === 'AbortError') {
-            return res.status(504).json({ error: "Linh mạch bị nghẽn - Kết nối tới máy chủ OpenAI Tùy Chọn đã bị quá hạn (Timeout 25s)." });
+            return res.status(504).json({ error: "Kết nối bị nghẽn - Kết nối tới máy chủ OpenAI Tùy Chọn đã bị quá hạn (Timeout 25s)." });
           }
           throw fetchErr;
         }
@@ -450,7 +450,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       // Default Gemini API (Securely uses process.env.GEMINI_API_KEY)
       const geminiKey = process.env.GEMINI_API_KEY;
       if (!geminiKey) {
-        return res.status(500).json({ error: "Trận Pháp chưa được kích hoạt Khóa Linh Khí (Hãy điền GEMINI_API_KEY trong cấu hình hệ thống)." });
+        return res.status(500).json({ error: "Hệ Thống chưa được kích hoạt API Key (Hãy điền GEMINI_API_KEY trong cấu hình hệ thống)." });
       }
 
       const ai = new GoogleGenAI({ apiKey: geminiKey });
@@ -478,7 +478,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
         }
 
         if (parts.length > 0 && !parts.some((p: any) => p.text)) {
-          parts.unshift({ text: "(Linh ảnh dâng lên)" });
+          parts.unshift({ text: "(Hình ảnh đính kèm)" });
         }
 
         if (parts.length === 0) return;
@@ -515,7 +515,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
         console.error("Gemini API direct failure:", geminiError);
         let errorMsg = geminiError.message || String(geminiError);
         if (errorMsg.includes("fetch failed") || errorMsg.includes("undici") || errorMsg.includes("HeadersTimeoutError")) {
-          errorMsg = "Không thể truyền linh lực tới Thiên Đạo (Google) do mạng lưới gián đoạn. Vui lòng bấm thử lại sau giây lát.";
+          errorMsg = "Không thể truyền dữ liệu tới máy chủ (Google) do mạng lưới gián đoạn. Vui lòng bấm thử lại sau giây lát.";
         }
         return res.status(503).json({ error: `Lỗi Thần Thông (Gemini API): ${errorMsg}` });
       }
@@ -523,7 +523,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       return res.json({ text: response.text || "Không thể tạo phản hồi." });
     } catch (error: any) {
       console.error("Backend chat logic exception:", error);
-      return res.status(500).json({ error: `Trận Pháp bất ngờ đại loạn (Exception): ${error.message || error}` });
+      return res.status(500).json({ error: `Hệ Thống bất ngờ lỗi bất ngờ (Exception): ${error.message || error}` });
     }
   });
 
@@ -571,7 +571,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       
       // If explicit wipe is requested
       if (isWipe) {
-        console.log("[SYS] Tháo dỡ toàn bộ trận pháp lưu trữ (Explicit Wipe request)");
+        console.log("[SYS] Tháo dỡ toàn bộ hệ thống lưu trữ (Explicit Wipe request)");
         const wipedData = {
           backups: [],
           currentSessionId: Date.now().toString(),
@@ -631,7 +631,7 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
       return res.json({ status: "success", data: updatedData });
     } catch (err: any) {
       console.error("[SYS] Post sync backups failed:", err);
-      return res.status(500).json({ error: `Trận Pháp lưu trữ bị gián đoạn: ${err.message || err}` });
+      return res.status(500).json({ error: `Hệ Thống lưu trữ bị gián đoạn: ${err.message || err}` });
     }
   });
 
@@ -641,12 +641,12 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
   // Catch-all for missing API routes to prevent returning HTML
   app.all("/api/*", (req, res) => {
     console.warn(`!! Yêu cầu API cũ: ${req.method} ${req.url}`);
-    res.status(404).json({ error: "Linh mạch API cũ đã bị phong ấn. Hãy chuyển sang /ais-api/*" });
+    res.status(404).json({ error: "Đường dẫn API cũ đã bị phong ấn. Hãy chuyển sang /ais-api/*" });
   });
 
   app.all("/ais-api/*", (req, res) => {
     console.warn(`!! Yêu cầu API không hợp lệ: ${req.method} ${req.url}`);
-    res.status(404).json({ error: "Linh mạch API này không tồn tại trong Trận Pháp." });
+    res.status(404).json({ error: "Đường dẫn API này không tồn tại trong Hệ Thống." });
   });
 
   // Vite middleware setup
@@ -667,10 +667,10 @@ Translate accurately but maintain standard, polite, or literary vocabulary suita
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Trận pháp Server đang được duy trì tại: http://localhost:${PORT}`);
+    console.log(`Hệ thống Server đang được duy trì tại: http://localhost:${PORT}`);
   });
 }
 
 startServer().catch(err => {
-  console.error("Đại bại khi khởi động Server:", err);
+  console.error("Lỗi khi khởi động Server:", err);
 });
