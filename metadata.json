@@ -1,0 +1,8 @@
+{
+  "name": "App viết code ver1.3",
+  "description": "A specialized full-stack code generator with codebase awareness and file upload support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
